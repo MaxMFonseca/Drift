@@ -1,45 +1,349 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drift · Voice notes</title>
 <style>
-*{box-sizing:border-box}body{background:#f5f5ef;color:#193832;margin:0;font:15px system-ui}main{max-width:920px;margin:auto;padding:0 5% 40px}header,section,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}header{padding:32px 0}strong{font-size:25px;letter-spacing:-1px}strong:before{content:'ıIı';background:#174e43;color:#cff098;border-radius:10px;padding:4px 9px;margin-right:10px}small,footer{font-size:13px;color:#586e67}section{background:#143f37;border-radius:22px;color:white;padding:28px}#wave{width:100%;height:84px;margin:8px 0 16px}#time{margin-left:auto;font:20px monospace}button{cursor:pointer;border:none;border-radius:24px;font:bold 14px system-ui;padding:12px 20px;color:inherit;background:#edf1eb}section button{background:#ffffff20}#start{background:#d1f794;color:#143f37}button:hover{filter:brightness(.92)}button:disabled{opacity:.55;cursor:default}p{line-height:1.6;font-size:14px;color:#526861;margin:16px 4px 26px}article{background:white;border:1px solid #dedfd6;border-radius:20px;padding:24px}nav{border-bottom:1px solid #eee;padding-bottom:18px}input{width:150px;flex:1;font:bold 22px system-ui;color:inherit;border:none}textarea{resize:vertical;width:100%;min-height:260px;font:19px/1.7 Georgia;color:inherit;border:none;padding:20px 0}footer{margin-top:16px}#live{font:italic 18px Georgia;color:#54796d;min-height:24px}#state:before{content:'●';color:#cff098;margin-right:9px}
-#loading{width:100%;margin:12px 0 18px;color:#dcf3ce;font-size:14px;font-variant-numeric:tabular-nums}
-#loading div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
-progress{width:100%;height:12px;accent-color:#cff098;margin:12px 0 0}
-#state{flex:1;min-width:150px}
-</style>
-<main><header><strong>Drift</strong><small>On-device · English (US)</small></header>
-<section><span id=state role=status>Ready to record</span><span id=time>00:00</span>
-<div id=loading hidden>
-<div><span id=detail></span><span id=duration></span></div>
-<progress id=bar aria-label="Speech model loading progress"></progress>
-</div>
-<canvas id=wave width=1400 height=168></canvas>
-<button id=start>●　Start dictation</button><button id=stop hidden>■　Stop</button></section>
-<p>Keep this tab open and switch to any app. Speech is processed on this device. Only text is saved.</p>
-<article><nav><input id=namebox aria-label="Document title" placeholder="Untitled note"><button id=copy>Copy</button><button id=save>↓ Download .txt</button></nav>
-<textarea id=doc aria-label=Transcript placeholder="Your words will appear here. You can also type or edit…"></textarea><div id=live></div>
-<footer><span id=count></span><span id=saved></span></footer></article></main>
-<script src="vosk.js?v=progress1"></script><script>
-const $=id=>document.getElementById(id), doc=$('doc'), titleBox=$('namebox'),start=$('start'),stopBtn=$('stop'),state=$('state'),live=$('live')
-let model,ctx,stream,node,rec,running=false,elapsed=0,since,timer,closing=false,finishMessage
-function persist(){
- $('count').textContent=(doc.value.match(/\S+/g)||[]).length+' words'
- try{localStorage.setItem('drift-note',JSON.stringify([titleBox.value,doc.value,live.textContent]));$('saved').textContent='Saved in this browser'}
- catch{$('saved').textContent='Save failed • Download a copy'}
+*{box-sizing:border-box}
+:root{--ink:#252437;--muted:#706e82;--accent:#6048d7;--line:#e9e8f0}
+body{margin:0;color:var(--ink);font:14px system-ui,sans-serif;height:100vh;height:100dvh;display:flex;background:#fff}
+button,input,textarea{font:inherit;color:inherit;border:0;background:transparent}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;padding:9px;cursor:pointer;font-weight:550;transition:background .16s}
+button:hover{background:#eceaf7;color:var(--accent)}
+button:disabled{cursor:wait;opacity:.62}
+:focus-visible{outline:2px solid #9584f4;outline-offset:2px}
+[hidden]{display:none!important}
+svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+aside{width:302px;flex:none;background:#f7f7fb;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:26px 15px 18px}
+.brand{display:flex;align-items:center;gap:10px;font-size:25px;font-weight:700;letter-spacing:-1px;margin:0 9px 32px}
+.brand svg{width:35px;height:35px;padding:6px;background:var(--accent);color:white;border-radius:12px;stroke-width:2.3}
+#new{background:white;box-shadow:0 2px 4px #28245308;border:1px solid #dfddea;padding:12px;margin:0 6px}
+#new:hover{border-color:#9b8ee8}
+h2{font-size:11px;letter-spacing:1.45px;color:var(--muted);margin:32px 12px 12px}
+#list{overflow:auto;flex:1}
+.row{display:flex;align-items:center;border-radius:10px;padding:5px;margin-bottom:4px;color:#686679}
+.row:hover{background:#efeff6}
+.row.active{background:#e9e5ff;color:#5038c1}
+.row button{padding:7px 6px}
+.row button:hover{background:#ffffffc9}
+.row svg{width:16px;height:16px}
+.row button:last-child:hover{color:#be334c}
+.open{flex:1;min-width:0;justify-content:flex-start;color:var(--ink);font-weight:500}
+.active .open{color:inherit;font-weight:650}
+.open span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.empty{padding:0 12px;color:var(--muted);line-height:1.65}
+.local{display:flex;align-items:center;gap:8px;padding:17px 8px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+main{min-width:0;flex:1;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:8px;min-height:74px;padding:12px clamp(14px,3vw,46px);border-bottom:1px solid var(--line);color:var(--muted)}
+#saved{font-size:13px;margin-right:auto}
+#save{background:var(--ink);color:white;padding:10px 18px}
+#save:hover{background:var(--accent)}
+article{display:flex;flex-direction:column;flex:1;min-height:0;width:min(780px,88%);margin:auto;padding:clamp(28px,8vh,86px) 0 14px}
+#namebox{width:100%;font:500 clamp(32px,4vw,46px)/1.3 Georgia,serif;letter-spacing:-1.3px;padding:0 0 14px}
+#namebox::placeholder{color:#79758e}
+#count{font-size:13px;color:var(--muted);margin-bottom:28px}
+textarea,#live{width:100%;font:19px/1.8 system-ui,sans-serif;padding:0;resize:none}
+textarea{flex:1;min-height:48px}
+textarea::placeholder{color:#9793a7}
+textarea:focus,#namebox:focus{outline:none}
+#namebox:focus{box-shadow:inset 0 -1px #e9e5ff}
+#live:empty,#state:empty{display:none}
+.dock{max-width:100%}
+#wave{min-width:0}
+#record{flex:none}
+#live{color:var(--accent);max-height:18vh;overflow:auto;overflow-wrap:anywhere}
+footer{display:grid;justify-items:center;gap:10px;padding:10px 16px clamp(18px,5vh,52px)}
+.dock{display:flex;align-items:center;gap:18px;padding:8px 20px 8px 8px;border-radius:40px;border:1px solid var(--line);box-shadow:0 6px 26px #33256112,0 2px 4px #30255008}
+#record{border-radius:30px;color:#fff;background:var(--accent);padding:14px 23px;font-size:15px}
+#record:hover{background:#5137c3}
+#record.on{background:#cd3652}
+#wave{width:116px;height:34px}
+#state,#loading{font-size:13px;color:var(--muted);text-align:center}
+#loading{width:min(310px,100%)}
+progress{width:100%;accent-color:var(--accent);height:9px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:10px 18px;border-radius:12px;z-index:5}
+#shade{display:none}
+@media(min-width:801px){body.folded aside{display:none}}
+@media(max-width:800px){
+aside{position:fixed;inset:0 auto 0 0;z-index:3;width:min(320px,90vw);display:none}
+body.drawer aside{display:flex}
+body.drawer #shade{display:block;position:fixed;inset:0;background:#16133452;z-index:2;border-radius:0}
+header{gap:2px;min-height:62px;padding:8px}
+#save{padding:10px 12px}
+#saved{font-size:11px}
+article{padding-top:28px}
+textarea,#live{font-size:17px}
+.row button{padding:10px 8px}
 }
-try{let [title,body,draft]=JSON.parse(localStorage.getItem('drift-note'));titleBox.value=title;doc.value=body+(draft?' '+draft:'')}catch{}
-doc.oninput=titleBox.oninput=persist;persist()
-function content(){return (doc.value+' '+live.textContent).trim()}
-$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(content());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy',1500)}catch{doc.select();alert('Press Ctrl+C to copy')}}
-$('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content()],{type:'text/plain'}));a.download=(titleBox.value.trim()||'Drift note')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
-let g=$('wave').getContext('2d'),levels=Array(140).fill(0)
-function draw(v){levels.shift();levels.push(v);g.clearRect(0,0,1400,168);levels.forEach((x,i)=>{let h=running?Math.min(80,3+x*240):4+42*Math.sin(i*.08)**4*(.55+.45*Math.cos(i*1.7));g.fillStyle=i%4?'#bfe997':'#73b999';g.fillRect(i*10,84-h,5,h*2)})}
-draw(0)
-function tick(){let s=Math.floor((elapsed+Date.now()-since)/1000);$('time').textContent=[Math.floor(s/60),s%60].map(n=>String(n).padStart(2,'0')).join(':')}
-function cleanup(){running=false;clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());node?.disconnect();ctx?.close();ctx=null;draw(0);document.title='Drift · Voice notes'}
+</style>
+<body>
+<button id="shade" aria-label="Close documents"></button>
+<aside>
+<div class="brand"><i data-icon="logo"></i>Drift</div>
+<button id="new"><i data-icon="plus"></i>New document</button>
+<h2>DOCUMENTS</h2>
+<nav id="list" aria-label="Saved documents"></nav>
+<div class="local"><i data-icon="lock"></i>Stored in this browser</div>
+</aside>
+<main>
+<header>
+<button id="menu" title="Toggle documents" aria-label="Toggle documents"><i data-icon="menu"></i></button>
+<span id="saved" role="status"></span>
+<button id="copy" title="Copy text" aria-label="Copy text"><i data-icon="copy"></i></button>
+<button id="download" title="Download text" aria-label="Download text"><i data-icon="download"></i></button>
+<button id="save" title="Save document (Ctrl+S)"><i data-icon="save"></i>Save</button>
+</header>
+<article>
+<input id="namebox" aria-label="Document title" placeholder="Untitled document" maxlength="160">
+<div id="count"></div>
+<textarea id="doc" aria-label="Document text" placeholder="Start typing or press Record to dictate…"></textarea>
+<div id="live"></div>
+</article>
+<footer>
+<div id="state" role="status"></div>
+<div id="loading" hidden><div id="detail"></div><progress id="bar" aria-label="Model loading progress"></progress></div>
+<div class="dock"><button id="record"><i data-icon="mic"></i>Record</button><canvas id="wave" width="232" height="68" aria-hidden="true"></canvas></div>
+</footer>
+</main>
+<div id="toast" hidden role="status"></div>
+<script src="vosk.js?v=progress1"></script>
+<script>
+const $=id=>document.getElementById(id)
+const paths={
+ logo:'M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4',
+ plus:'M12 5v14M5 12h14',menu:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M9 3v18',
+ file:'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5',
+ copy:'M10 9h10q1 0 1 1v10q0 1-1 1H10q-1 0-1-1V10q0-1 1-1M15 6V3H3v12h3',
+ pen:'M4 16 17 3q1-1 2 0l2 2q1 1 0 2L8 20l-5 1zM15 5l4 4',
+ trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+ save:'M4 3h13l4 4v14H3V3zM8 3v6h8V3M8 21v-8h8v8',
+ download:'M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6',
+ mic:'M8 6a4 4 0 0 1 8 0v5a4 4 0 0 1-8 0zM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6',
+ stop:'M5 5h14v14H5z'
+}
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+document.querySelectorAll('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon))
+
+const doc=$('doc'),titleBox=$('namebox'),live=$('live'),record=$('record'),state=$('state')
+const prefix='drift:doc:',currentKey='drift:current',notes=new Map()
+let active,unsaved=false,toastTimer,storeOK=true
+let model,ctx,stream,node,rec,running=false,closing=false,finishMessage,starting=false,pending=null
+function notify(message){
+ clearTimeout(toastTimer)
+ $('toast').textContent=message
+ $('toast').hidden=false
+ toastTimer=setTimeout(()=>$('toast').hidden=true,2400)
+}
+function nameOf(n){return n.title.trim()||n.text.trim().split('\n')[0].slice(0,48)||'Untitled document'}
+function blank(){return {id:crypto.randomUUID(),title:'',text:'',updated:0}}
+function content(){return doc.value+(live.textContent?(doc.value.trim()?'\n':'')+live.textContent:'')}
+function count(){
+ const words=(content().match(/\S+/g)||[]).length
+ $('count').textContent=words+(words===1?' word':' words')
+}
+function failed(){
+ unsaved=true
+ $('saved').textContent='Save failed'
+ notify('Could not save. Download a copy.')
+ return false
+}
+function write(n){
+ try{
+  localStorage.setItem(prefix+n.id,JSON.stringify(n))
+  notes.set(n.id,n)
+  return true
+ }catch{return failed()}
+}
+function persist(explicit=false){
+ count()
+ const existed=notes.has(active.id)
+ if(!existed&&!explicit&&!content()&&!titleBox.value&&!unsaved)return true
+ const previous=nameOf(active)
+ active.title=titleBox.value
+ active.text=content()
+ active.updated=Date.now()
+ if(!write(active))return false
+ unsaved=false
+ $('saved').textContent='Saved locally'
+ if(!existed||previous!==nameOf(active)||explicit)render()
+ if(explicit)notify('Document saved')
+ return true
+}
+function openNote(n){
+ active=n
+ titleBox.value=n.title
+ doc.value=n.text
+ doc.scrollTop=0
+ live.textContent=''
+ $('saved').textContent=notes.has(n.id)?'Saved locally':'New document'
+ try{localStorage.setItem(currentKey,n.id)}catch{$('saved').textContent='Storage unavailable'}
+ count()
+ render()
+ document.body.classList.remove('drawer')
+}
+function initialize(){
+ let selected
+ try{
+  for(const key of Object.keys(localStorage)){
+   if(!key.startsWith(prefix))continue
+   const n=JSON.parse(localStorage.getItem(key))
+   if(n&&key===prefix+n.id&&typeof n.text==='string'&&typeof n.title==='string')notes.set(n.id,n)
+  }
+  const legacy=localStorage.getItem('drift-note')
+  if(legacy){
+   const [title,text,partial]=JSON.parse(legacy)
+   const old={id:'original',title,text:text+(partial?' '+partial:''),updated:Date.now()}
+   if((!title&&!old.text)||notes.has(old.id)||write(old))localStorage.removeItem('drift-note')
+   else selected=old
+  }
+  selected=selected||notes.get(localStorage.getItem(currentKey))
+ }catch{storeOK=false}
+ openNote(selected||sorted()[0]||blank())
+ if(!storeOK||unsaved)failed()
+}
+const sorted=()=>Array.from(notes.values()).sort((a,b)=>b.updated-a.updated)
+function render(){
+ const list=$('list')
+ list.replaceChildren()
+ if(!notes.size){
+  const p=document.createElement('p')
+  p.className='empty'
+  p.textContent='Your documents will appear here as you write.'
+  list.append(p)
+ }
+ for(const n of sorted()){
+  const row=document.createElement('div'),label=nameOf(n)
+  row.className='row'+(active.id===n.id?' active':'')
+  function action(k,verb,fn){
+   const b=document.createElement('button')
+   b.title=verb+' '+label
+   b.setAttribute('aria-label',b.title)
+   b.innerHTML=icon(k)
+   b.onclick=fn
+   row.append(b)
+   return b
+  }
+  const open=action('file','Open',()=>switchTo(n))
+  open.className='open'
+  if(active.id===n.id)open.setAttribute('aria-current','page')
+  const span=document.createElement('span')
+  span.textContent=label
+  open.append(span)
+  action('copy','Copy text of',()=>copyText(n.id===active.id?content():n.text))
+  action('pen','Rename',()=>rename(n))
+  action('trash','Delete',()=>removeNote(n))
+  list.append(row)
+ }
+}
+function rename(n){
+ const title=prompt('Rename document',nameOf(n))?.trim().slice(0,160)
+ if(!title)return
+ if(n.id===active.id){titleBox.value=title;persist(true)}
+ else if(write({...n,title,updated:Date.now()}))render()
+}
+function removeNote(n){
+ if(pending||starting||((running||closing)&&active.id===n.id))return notify('Stop recording before deleting this document.')
+ if(!confirm('Delete “'+nameOf(n)+'” from this browser? This cannot be undone.'))return
+ try{localStorage.removeItem(prefix+n.id)}catch{return failed()}
+ notes.delete(n.id)
+ if(active.id===n.id){unsaved=false;openNote(sorted()[0]||blank())}
+ else render()
+ notify('Document deleted')
+}
+function switchTo(n){
+ if(starting||closing)return notify('Please wait for the microphone.')
+ if(active.id===n.id){document.body.classList.remove('drawer');return}
+ if(unsaved&&!persist(true))return
+ if(running){
+  pending=n
+  halt('Stopped')
+ }else openNote(n)
+}
+async function copyText(text){
+ try{await navigator.clipboard.writeText(text);notify('Text copied')}
+ catch{notify('Clipboard unavailable. Select and copy the text manually.')}
+}
+$('new').onclick=()=>switchTo(blank())
+$('menu').onclick=()=>document.body.classList.toggle(matchMedia('(max-width:800px)').matches?'drawer':'folded')
+$('shade').onclick=()=>document.body.classList.remove('drawer')
+$('copy').onclick=()=>copyText(content())
+$('save').onclick=()=>persist(true)
+$('download').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([content()],{type:'text/plain;charset=utf-8'}))
+ a.download=nameOf(active)+'.txt'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+window.onkeydown=e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();persist(true)}
+ if(e.key==='Escape')document.body.classList.remove('drawer')
+}
+doc.oninput=titleBox.oninput=()=>persist()
+initialize()
+
+const g=$('wave').getContext('2d'),levels=Array(29).fill(0)
+let frame
+function draw(){
+ g.clearRect(0,0,232,68)
+ g.lineWidth=5
+ g.lineCap='round'
+ g.strokeStyle=running?'#725bea':'#c6bfed'
+ levels.forEach((level,i)=>{
+  const h=running?Math.min(29,1+level*90):1+Math.pow(Math.sin(i*.35),2)*(5+10*Math.abs(Math.cos(i*2)))
+  g.beginPath()
+  g.moveTo(i*8+4,34-h)
+  g.lineTo(i*8+4,34+h)
+  g.stroke()
+ })
+}
+draw()
+function monitor(source){
+ const analyser=ctx.createAnalyser()
+ analyser.fftSize=1024
+ source.connect(analyser)
+ const samples=new Float32Array(analyser.fftSize)
+ let last=0
+ function animate(now){
+  if(!running)return
+  if(now-last>=45){
+   analyser.getFloatTimeDomainData(samples)
+   levels.shift()
+   levels.push(Math.sqrt(samples.reduce((sum,x)=>sum+x*x,0)/samples.length))
+   draw()
+   last=now
+  }
+  frame=requestAnimationFrame(animate)
+ }
+ frame=requestAnimationFrame(animate)
+}
+function cleanup(){
+ running=false
+ cancelAnimationFrame(frame)
+ stream?.getTracks().forEach(t=>t.stop())
+ node?.disconnect()
+ ctx?.close()
+ ctx=null
+ levels.fill(0)
+ draw()
+ document.title='Drift · Voice notes'
+}
+function resetRecord(){
+ record.disabled=false
+ record.classList.remove('on')
+ record.innerHTML=icon('mic')+'Record'
+}
 function finish(){
  if(live.textContent)append(live.textContent)
- rec?.remove();rec=null;closing=false;start.disabled=false;start.textContent='●　Resume dictation';stopBtn.hidden=true;state.textContent=finishMessage
+ rec?.remove()
+ rec=null
+ closing=false
+ resetRecord()
+ state.textContent=finishMessage==='Stopped'?'':finishMessage
+ const next=pending
+ pending=null
+ if(next&&!unsaved)openNote(notes.get(next.id)||next)
 }
 function append(s){
  live.textContent=''
@@ -48,14 +352,13 @@ function append(s){
 }
 function halt(msg){
  if(!running||closing)return
- elapsed+=Date.now()-since;closing=true;finishMessage=msg;state.textContent='Finishing…';stopBtn.hidden=true
+ closing=true;finishMessage=msg;state.textContent='Finishing…';record.disabled=true
  let old=rec
  function flush(){if(old!==rec||!running)return;cleanup();rec.retrieveFinalResult()}
  node.port.onmessage=({data})=>{if(old===rec&&running){if(data)rec.acceptWaveformFloat(data,ctx.sampleRate);else flush()}}
  node.port.postMessage('stop');setTimeout(flush,500)
  setTimeout(()=>{if(rec===old)finish()},4000)
 }
-stopBtn.onclick=()=>halt('Stopped')
 async function loadSpeechModel(){
  const panel=$('loading'),bar=$('bar'),detail=$('detail'),began=Date.now()
  const stages={
@@ -83,8 +386,6 @@ async function loadSpeechModel(){
   }
  }
  panel.hidden=false
- $('wave').hidden=true
- $('duration').textContent='0s elapsed'
  update({stage:'check'})
  try{
   workerModel=new Vosk.Model(new URL('model.tar.gz',document.baseURI).href)
@@ -95,7 +396,6 @@ async function loadSpeechModel(){
    workerModel.on('error',m=>fail(m.error))
    workerModel.worker.onerror=e=>fail(e.message)
    timeout=setInterval(()=>{
-    $('duration').textContent=Math.floor((Date.now()-began)/1000)+'s elapsed'
     if(Date.now()-lastActivity>120000)fail('Model loading stalled. Check your connection and retry.')
    },1000)
   })
@@ -105,28 +405,58 @@ async function loadSpeechModel(){
  }finally{
   clearInterval(timeout)
   panel.hidden=true
-  $('wave').hidden=false
  }
 }
-start.onclick=async()=>{
- start.disabled=true;state.textContent='Starting microphone…'
+
+record.onclick=async()=>{
+ if(running)return halt('Stopped')
+ if(starting||closing)return
+ starting=true
+ record.disabled=true
+ record.textContent='Loading…'
  try{
- ctx=new AudioContext({sampleRate:16000});await ctx.resume()
- state.textContent='Setting up audio…'
- await ctx.audioWorklet.addModule('mic.js')
- model??=await loadSpeechModel()
- state.textContent='Starting microphone…'
- stream=await navigator.mediaDevices.getUserMedia({audio:true})
- rec=new model.KaldiRecognizer(ctx.sampleRate)
- let current=rec
- rec.on('partialresult',m=>{if(current===rec){live.textContent=m.result.partial||'';persist()}})
- rec.on('result',m=>{if(current!==rec)return;if(m.result.text||!closing)append(m.result.text);if(closing)finish()})
- node=new AudioWorkletNode(ctx,'capture')
- node.port.onmessage=({data})=>{if(running){rec.acceptWaveformFloat(data,ctx.sampleRate);if(!document.hidden)draw(Math.max(...data))}}
- ctx.createMediaStreamSource(stream).connect(node).connect(ctx.destination)
- stream.getAudioTracks()[0].onended=()=>halt('Microphone disconnected')
- running=true;since=Date.now();timer=setInterval(tick,500);stopBtn.hidden=false;state.textContent='Listening';start.textContent='Recording';document.title='● Listening · Drift'
- }catch(e){cleanup();start.disabled=false;start.textContent='Retry';state.textContent='Could not start • '+e.message;console.error(e)}
+  ctx=new AudioContext({sampleRate:16000})
+  await ctx.resume()
+  state.textContent='Setting up audio…'
+  await ctx.audioWorklet.addModule('mic.js')
+  model??=await loadSpeechModel()
+  state.textContent='Waiting for microphone access…'
+  stream=await navigator.mediaDevices.getUserMedia({audio:true})
+  rec=new model.KaldiRecognizer(ctx.sampleRate)
+  const current=rec
+  rec.on('partialresult',m=>{
+   if(current!==rec)return
+   live.textContent=m.result.partial||''
+   live.scrollTop=live.scrollHeight
+   persist()
+  })
+  rec.on('result',m=>{
+   if(current!==rec)return
+   if(m.result.text||!closing)append(m.result.text)
+   if(closing)finish()
+  })
+  node=new AudioWorkletNode(ctx,'capture')
+  node.port.onmessage=({data})=>{if(running&&current===rec)rec.acceptWaveformFloat(data,ctx.sampleRate)}
+  const source=ctx.createMediaStreamSource(stream)
+  source.connect(node).connect(ctx.destination)
+  stream.getAudioTracks()[0].onended=()=>{if(current===rec)halt('Microphone disconnected')}
+  running=true
+  monitor(source)
+  record.disabled=false
+  record.classList.add('on')
+  record.innerHTML=icon('stop')+'Stop'
+  state.textContent='Listening'
+  document.title='● Listening · Drift'
+ }catch(e){
+  cleanup()
+  rec?.remove()
+  rec=null
+  resetRecord()
+  record.textContent='Retry'
+  state.textContent='Could not start • '+e.message
+  console.error(e)
+ }finally{starting=false}
 }
-window.onbeforeunload=e=>{if(running||closing){e.preventDefault();e.returnValue=true}}
-</script></html>
+window.onbeforeunload=e=>{if(running||closing||unsaved){e.preventDefault();e.returnValue=true}}
+</script>
+</body></html>
