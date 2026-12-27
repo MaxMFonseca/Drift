@@ -1,0 +1,72 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Drift · Voice notes</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f5ef;color:#193832;margin:0;font:15px system-ui}main{max-width:920px;margin:auto;padding:0 5% 40px}header,section,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}header{padding:32px 0}strong{font-size:25px;letter-spacing:-1px}strong:before{content:'ıIı';background:#174e43;color:#cff098;border-radius:10px;padding:4px 9px;margin-right:10px}small,footer{font-size:13px;color:#586e67}section{background:#143f37;border-radius:22px;color:white;padding:28px}#wave{width:100%;height:84px;margin:8px 0 16px}#time{margin-left:auto;font:20px monospace}button{cursor:pointer;border:none;border-radius:24px;font:bold 14px system-ui;padding:12px 20px;color:inherit;background:#edf1eb}section button{background:#ffffff20}#start{background:#d1f794;color:#143f37}button:hover{filter:brightness(.92)}button:disabled{opacity:.55;cursor:default}p{line-height:1.6;font-size:14px;color:#526861;margin:16px 4px 26px}article{background:white;border:1px solid #dedfd6;border-radius:20px;padding:24px}nav{border-bottom:1px solid #eee;padding-bottom:18px}input{width:150px;flex:1;font:bold 22px system-ui;color:inherit;border:none}textarea{resize:vertical;width:100%;min-height:260px;font:19px/1.7 Georgia;color:inherit;border:none;padding:20px 0}footer{margin-top:16px}#live{font:italic 18px Georgia;color:#54796d;min-height:24px}#state:before{content:'●';color:#cff098;margin-right:9px}
+</style>
+<main><header><strong>Drift</strong><small>On-device · English (US)</small></header>
+<section><span id=state role=status>Ready to record</span><span id=time>00:00</span>
+<canvas id=wave width=1400 height=168></canvas>
+<button id=start>●　Start dictation</button><button id=stop hidden>■　Stop</button></section>
+<p>Keep this tab open and switch to any app. Speech is processed on this device. Only text is saved.</p>
+<article><nav><input id=namebox aria-label="Document title" placeholder="Untitled note"><button id=copy>Copy</button><button id=save>↓ Download .txt</button></nav>
+<textarea id=doc aria-label=Transcript placeholder="Your words will appear here. You can also type or edit…"></textarea><div id=live></div>
+<footer><span id=count></span><span id=saved></span></footer></article></main>
+<script src=vosk.js></script><script>
+const $=id=>document.getElementById(id), doc=$('doc'), titleBox=$('namebox'),start=$('start'),stopBtn=$('stop'),state=$('state'),live=$('live')
+let model,ctx,stream,node,rec,running=false,elapsed=0,since,timer,closing=false,finishMessage
+function persist(){
+ $('count').textContent=(doc.value.match(/\S+/g)||[]).length+' words'
+ try{localStorage.setItem('drift-note',JSON.stringify([titleBox.value,doc.value,live.textContent]));$('saved').textContent='Saved in this browser'}
+ catch{$('saved').textContent='Save failed • Download a copy'}
+}
+try{let [title,body,draft]=JSON.parse(localStorage.getItem('drift-note'));titleBox.value=title;doc.value=body+(draft?' '+draft:'')}catch{}
+doc.oninput=titleBox.oninput=persist;persist()
+function content(){return (doc.value+' '+live.textContent).trim()}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(content());$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy',1500)}catch{doc.select();alert('Press Ctrl+C to copy')}}
+$('save').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content()],{type:'text/plain'}));a.download=(titleBox.value.trim()||'Drift note')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+let g=$('wave').getContext('2d'),levels=Array(140).fill(0)
+function draw(v){levels.shift();levels.push(v);g.clearRect(0,0,1400,168);levels.forEach((x,i)=>{let h=running?Math.min(80,3+x*240):4+42*Math.sin(i*.08)**4*(.55+.45*Math.cos(i*1.7));g.fillStyle=i%4?'#bfe997':'#73b999';g.fillRect(i*10,84-h,5,h*2)})}
+draw(0)
+function tick(){let s=Math.floor((elapsed+Date.now()-since)/1000);$('time').textContent=[Math.floor(s/60),s%60].map(n=>String(n).padStart(2,'0')).join(':')}
+function cleanup(){running=false;clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());node?.disconnect();ctx?.close();ctx=null;draw(0);document.title='Drift · Voice notes'}
+function finish(){
+ if(live.textContent)append(live.textContent)
+ rec?.remove();rec=null;closing=false;start.disabled=false;start.textContent='●　Resume dictation';stopBtn.hidden=true;state.textContent=finishMessage
+}
+function append(s){
+ live.textContent=''
+ if(s){let follow=doc.scrollHeight-doc.scrollTop<=doc.clientHeight+40;let a=doc.selectionStart,b=doc.selectionEnd;doc.value+=(doc.value.trim()?'\n':'')+s;doc.setSelectionRange(a,b);if(follow)doc.scrollTop=doc.scrollHeight}
+ persist()
+}
+function halt(msg){
+ if(!running||closing)return
+ elapsed+=Date.now()-since;closing=true;finishMessage=msg;state.textContent='Finishing…';stopBtn.hidden=true
+ let old=rec
+ function flush(){if(old!==rec||!running)return;cleanup();rec.retrieveFinalResult()}
+ node.port.onmessage=({data})=>{if(old===rec&&running){if(data)rec.acceptWaveformFloat(data,ctx.sampleRate);else flush()}}
+ node.port.postMessage('stop');setTimeout(flush,500)
+ setTimeout(()=>{if(rec===old)finish()},4000)
+}
+stopBtn.onclick=()=>halt('Stopped')
+start.onclick=async()=>{
+ start.disabled=true;state.textContent='Starting microphone…'
+ try{
+ ctx=new AudioContext({sampleRate:16000});await ctx.resume()
+ state.textContent='Loading offline speech model…'
+ await ctx.audioWorklet.addModule('mic.js')
+ model??=await Vosk.createModel('model.tar.gz')
+ state.textContent='Starting microphone…'
+ stream=await navigator.mediaDevices.getUserMedia({audio:true})
+ rec=new model.KaldiRecognizer(ctx.sampleRate)
+ let current=rec
+ rec.on('partialresult',m=>{if(current===rec){live.textContent=m.result.partial||'';persist()}})
+ rec.on('result',m=>{if(current!==rec)return;if(m.result.text||!closing)append(m.result.text);if(closing)finish()})
+ node=new AudioWorkletNode(ctx,'capture')
+ node.port.onmessage=({data})=>{if(running){rec.acceptWaveformFloat(data,ctx.sampleRate);if(!document.hidden)draw(Math.max(...data))}}
+ ctx.createMediaStreamSource(stream).connect(node).connect(ctx.destination)
+ stream.getAudioTracks()[0].onended=()=>halt('Microphone disconnected')
+ running=true;since=Date.now();timer=setInterval(tick,500);stopBtn.hidden=false;state.textContent='Listening';start.textContent='Recording';document.title='● Listening · Drift'
+ }catch(e){cleanup();start.disabled=false;state.textContent='Could not start • '+e.message;console.error(e)}
+}
+window.onbeforeunload=e=>{if(running||closing){e.preventDefault();e.returnValue=true}}
+</script></html>
