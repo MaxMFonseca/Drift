@@ -38,11 +38,18 @@ header{display:flex;align-items:center;gap:8px;min-height:74px;padding:12px clam
 #saved{font-size:13px;margin-right:auto}
 #save{background:var(--ink);color:white;padding:10px 18px}
 #save:hover{background:var(--accent)}
-article{display:flex;flex-direction:column;flex:1;min-height:0;width:min(780px,88%);margin:auto;padding:clamp(28px,8vh,86px) 0 14px}
-#namebox{width:100%;font:500 clamp(32px,4vw,46px)/1.3 Georgia,serif;letter-spacing:-1.3px;padding:0 0 14px}
+article{display:flex;flex-direction:column;flex:1;min-height:0;font-size:16px;width:min(var(--measure,90ch),100% - clamp(32px,6vw,88px));margin:auto;padding:clamp(22px,5vh,56px) 0 14px}
+#namebox{width:100%;font:500 clamp(27px,3vw,36px)/1.3 Georgia,serif;letter-spacing:-.8px;padding:0 0 6px}
 #namebox::placeholder{color:#79758e}
-#count{font-size:13px;color:var(--muted);margin-bottom:28px}
-textarea,#live{width:100%;font:19px/1.8 system-ui,sans-serif;padding:0;resize:none}
+.meta{display:flex;align-items:center;justify-content:space-between;gap:6px;position:relative;font-size:13px;color:var(--muted);margin-bottom:14px}
+#widthButton{padding:7px 8px;gap:6px}
+#widthButton[aria-expanded=true]{color:var(--accent);background:#efecff}
+#widthPanel{position:fixed;z-index:1;width:min(280px,100vw - 32px);background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 25px #25243718;padding:16px;color:var(--ink)}
+#widthPanel label,#widthPanel div{display:flex;align-items:center;justify-content:space-between}
+#columns{width:100%;margin:14px 0;accent-color:var(--accent);cursor:pointer}
+#widthPanel button{color:var(--accent);padding:6px}
+#widthPanel output{font-variant-numeric:tabular-nums;color:var(--muted)}
+textarea,#live{width:100%;font:16px/1.45 system-ui,sans-serif;padding:0;resize:none}
 textarea{flex:1;min-height:48px}
 textarea::placeholder{color:#9793a7}
 textarea:focus,#namebox:focus{outline:none}
@@ -72,7 +79,7 @@ header{gap:2px;min-height:62px;padding:8px}
 #save{padding:10px 12px}
 #saved{font-size:11px}
 article{padding-top:28px}
-textarea,#live{font-size:17px}
+
 .row button{padding:10px 8px}
 }
 </style>
@@ -95,7 +102,16 @@ textarea,#live{font-size:17px}
 </header>
 <article>
 <input id="namebox" aria-label="Document title" placeholder="Untitled document" maxlength="160">
-<div id="count"></div>
+<div class="meta">
+<span id="count"></span>
+<button id="widthButton" aria-expanded="false" aria-controls="widthPanel">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5v14M22 5v14M5 12h14m-10-4-4 4 4 4m6-8 4 4-4 4"/></svg>Page width</button>
+<div id="widthPanel" hidden>
+<label for="columns">Line width <output id="widthValue" for="columns"></output></label>
+<input type="range" id="columns" min="40" max="200" step="5" value="90">
+<div><button id="resetWidth">Reset</button><button id="fullWidth">Full width</button></div>
+</div>
+</div>
 <textarea id="doc" aria-label="Document text" placeholder="Start typing or press Record to dictate…"></textarea>
 <div id="live"></div>
 </article>
@@ -109,6 +125,41 @@ textarea,#live{font-size:17px}
 <script src="vosk.js?v=progress1"></script>
 <script>
 const $=id=>document.getElementById(id)
+const widthButton=$('widthButton'),widthPanel=$('widthPanel'),columns=$('columns')
+function showWidth(open){
+ widthPanel.hidden=!open
+ widthButton.setAttribute('aria-expanded',String(open))
+ if(open){
+  // Keep the slider stationary while the document resizes underneath it.
+  const rect=widthButton.getBoundingClientRect()
+  widthPanel.style.left=Math.max(16,rect.right-widthPanel.offsetWidth)+'px'
+  widthPanel.style.top=Math.max(8,Math.min(rect.bottom+5,innerHeight-widthPanel.offsetHeight-8))+'px'
+  columns.focus()
+ }
+}
+function applyWidth(value){
+ const full=value==='full'
+ columns.value=full?columns.max:value
+ const label=full?'Full width':'≈ '+columns.value+' characters'
+ $('widthValue').textContent=label
+ columns.setAttribute('aria-valuetext',label)
+ document.querySelector('article').style.setProperty('--measure',full?'100%':columns.value+'ch')
+ try{localStorage.setItem('drift:width',full?'full':columns.value)}catch{}
+}
+window.addEventListener('resize',()=>showWidth(false))
+let preferredWidth
+try{preferredWidth=localStorage.getItem('drift:width')}catch{}
+applyWidth(preferredWidth||90)
+columns.oninput=()=>applyWidth(columns.value)
+$('fullWidth').onclick=()=>applyWidth('full')
+$('resetWidth').onclick=()=>applyWidth(90)
+widthButton.onclick=()=>showWidth(widthPanel.hidden)
+document.addEventListener('click',e=>{
+ if(!widthPanel.hidden&&!widthPanel.contains(e.target)&&!widthButton.contains(e.target))showWidth(false)
+})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!widthPanel.hidden){showWidth(false);widthButton.focus()}
+})
 const paths={
  logo:'M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4',
  plus:'M12 5v14M5 12h14',menu:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M9 3v18',
