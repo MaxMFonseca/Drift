@@ -2,16 +2,24 @@
 <title>Drift · Voice notes</title>
 <style>
 *{box-sizing:border-box}body{background:#f5f5ef;color:#193832;margin:0;font:15px system-ui}main{max-width:920px;margin:auto;padding:0 5% 40px}header,section,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}header{padding:32px 0}strong{font-size:25px;letter-spacing:-1px}strong:before{content:'ıIı';background:#174e43;color:#cff098;border-radius:10px;padding:4px 9px;margin-right:10px}small,footer{font-size:13px;color:#586e67}section{background:#143f37;border-radius:22px;color:white;padding:28px}#wave{width:100%;height:84px;margin:8px 0 16px}#time{margin-left:auto;font:20px monospace}button{cursor:pointer;border:none;border-radius:24px;font:bold 14px system-ui;padding:12px 20px;color:inherit;background:#edf1eb}section button{background:#ffffff20}#start{background:#d1f794;color:#143f37}button:hover{filter:brightness(.92)}button:disabled{opacity:.55;cursor:default}p{line-height:1.6;font-size:14px;color:#526861;margin:16px 4px 26px}article{background:white;border:1px solid #dedfd6;border-radius:20px;padding:24px}nav{border-bottom:1px solid #eee;padding-bottom:18px}input{width:150px;flex:1;font:bold 22px system-ui;color:inherit;border:none}textarea{resize:vertical;width:100%;min-height:260px;font:19px/1.7 Georgia;color:inherit;border:none;padding:20px 0}footer{margin-top:16px}#live{font:italic 18px Georgia;color:#54796d;min-height:24px}#state:before{content:'●';color:#cff098;margin-right:9px}
+#loading{width:100%;margin:12px 0 18px;color:#dcf3ce;font-size:14px;font-variant-numeric:tabular-nums}
+#loading div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+progress{width:100%;height:12px;accent-color:#cff098;margin:12px 0 0}
+#state{flex:1;min-width:150px}
 </style>
 <main><header><strong>Drift</strong><small>On-device · English (US)</small></header>
 <section><span id=state role=status>Ready to record</span><span id=time>00:00</span>
+<div id=loading hidden>
+<div><span id=detail></span><span id=duration></span></div>
+<progress id=bar aria-label="Speech model loading progress"></progress>
+</div>
 <canvas id=wave width=1400 height=168></canvas>
 <button id=start>●　Start dictation</button><button id=stop hidden>■　Stop</button></section>
 <p>Keep this tab open and switch to any app. Speech is processed on this device. Only text is saved.</p>
 <article><nav><input id=namebox aria-label="Document title" placeholder="Untitled note"><button id=copy>Copy</button><button id=save>↓ Download .txt</button></nav>
 <textarea id=doc aria-label=Transcript placeholder="Your words will appear here. You can also type or edit…"></textarea><div id=live></div>
 <footer><span id=count></span><span id=saved></span></footer></article></main>
-<script src=vosk.js></script><script>
+<script src="vosk.js?v=progress1"></script><script>
 const $=id=>document.getElementById(id), doc=$('doc'), titleBox=$('namebox'),start=$('start'),stopBtn=$('stop'),state=$('state'),live=$('live')
 let model,ctx,stream,node,rec,running=false,elapsed=0,since,timer,closing=false,finishMessage
 function persist(){
@@ -48,13 +56,65 @@ function halt(msg){
  setTimeout(()=>{if(rec===old)finish()},4000)
 }
 stopBtn.onclick=()=>halt('Stopped')
+async function loadSpeechModel(){
+ const panel=$('loading'),bar=$('bar'),detail=$('detail'),began=Date.now()
+ const stages={
+  check:'Checking for a saved model…',
+  cached:'Loading the saved model…',
+  download:'Downloading the speech model…',
+  downloaded:'Download complete',
+  extract:'Unpacking the speech model…',
+  save:'Saving the model for next time…',
+  prepare:'Preparing speech recognition…'
+ }
+ const mb=bytes=>(bytes/1000000).toFixed(1)
+ let lastActivity=began,workerModel,timeout
+ function update({stage,bytes,total}){
+  lastActivity=Date.now()
+  state.textContent=stages[stage]
+  if(stage==='download'){
+   // The bundled archive size is known even if the server omits Content-Length.
+   bar.max=total||41205852
+   bar.value=bytes
+   detail.textContent=Math.floor(bar.position*100)+'% · '+mb(bytes)+' of '+mb(bar.max)+' MB'
+  }else{
+   bar.removeAttribute('value')
+   detail.textContent=stage==='check'?'First download: 41.2 MB':stage==='cached'?'No download needed':'Working on your device'
+  }
+ }
+ panel.hidden=false
+ $('wave').hidden=true
+ $('duration').textContent='0s elapsed'
+ update({stage:'check'})
+ try{
+  workerModel=new Vosk.Model(new URL('model.tar.gz',document.baseURI).href)
+  return await new Promise((resolve,reject)=>{
+   const fail=message=>reject(new Error(message||'Speech model failed to load'))
+   workerModel.on('progress',update)
+   workerModel.on('load',m=>m.result?resolve(workerModel):fail())
+   workerModel.on('error',m=>fail(m.error))
+   workerModel.worker.onerror=e=>fail(e.message)
+   timeout=setInterval(()=>{
+    $('duration').textContent=Math.floor((Date.now()-began)/1000)+'s elapsed'
+    if(Date.now()-lastActivity>120000)fail('Model loading stalled. Check your connection and retry.')
+   },1000)
+  })
+ }catch(error){
+  workerModel?.worker.terminate()
+  throw error
+ }finally{
+  clearInterval(timeout)
+  panel.hidden=true
+  $('wave').hidden=false
+ }
+}
 start.onclick=async()=>{
  start.disabled=true;state.textContent='Starting microphone…'
  try{
  ctx=new AudioContext({sampleRate:16000});await ctx.resume()
- state.textContent='Loading offline speech model…'
+ state.textContent='Setting up audio…'
  await ctx.audioWorklet.addModule('mic.js')
- model??=await Vosk.createModel('model.tar.gz')
+ model??=await loadSpeechModel()
  state.textContent='Starting microphone…'
  stream=await navigator.mediaDevices.getUserMedia({audio:true})
  rec=new model.KaldiRecognizer(ctx.sampleRate)
@@ -66,7 +126,7 @@ start.onclick=async()=>{
  ctx.createMediaStreamSource(stream).connect(node).connect(ctx.destination)
  stream.getAudioTracks()[0].onended=()=>halt('Microphone disconnected')
  running=true;since=Date.now();timer=setInterval(tick,500);stopBtn.hidden=false;state.textContent='Listening';start.textContent='Recording';document.title='● Listening · Drift'
- }catch(e){cleanup();start.disabled=false;state.textContent='Could not start • '+e.message;console.error(e)}
+ }catch(e){cleanup();start.disabled=false;start.textContent='Retry';state.textContent='Could not start • '+e.message;console.error(e)}
 }
 window.onbeforeunload=e=>{if(running||closing){e.preventDefault();e.returnValue=true}}
 </script></html>

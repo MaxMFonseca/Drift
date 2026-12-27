@@ -525,6 +525,18 @@
         var sourcemap = sourcemapArg === undefined ? null : sourcemapArg;
         var enableUnicode = enableUnicodeArg === undefined ? false : enableUnicodeArg;
         var source = decodeBase64(base64, enableUnicode);
+        // Drift modification to vosk-browser 0.0.8: forward progress from the
+        // bundled worker, keeping its existing streaming and IndexedDB cache.
+        function reportAfter(token, stage, fields = '') {
+            source = source.replace(token, token +
+                'self.postMessage({event:"progress",stage:"' + stage + '"' + fields + '});');
+        }
+        reportAfter('if(isFile(extractedOk)){', 'cached');
+        reportAfter('yield download(url,archivePath);', 'downloaded');
+        reportAfter('bytesWritten=bytesWritten+value.length;', 'download', ',bytes:bytesWritten,total:length');
+        reportAfter('touchFile(downloadedOk);}', 'extract');
+        reportAfter('this.logger.verbose(`Syncing filesystem`);', 'save');
+        reportAfter('this.logger.verbose(`Creating model`);', 'prepare');
         var start = source.indexOf('\n', 10) + 1;
         var body = source.substring(start) + (sourcemap ? '\/\/# sourceMappingURL=' + sourcemap : '');
         var blob = new Blob([body], { type: 'application/javascript' });
